@@ -2,18 +2,12 @@ import { useEffect, useMemo, useState } from "react";
 import MapView from "../components/MapView";
 import SectionHeader from "../components/SectionHeader";
 import { useToast } from "../components/ToastProvider";
-import {
-  buildGoogleMapsTrafficUrl,
-  fetchHeatmapData,
-  fetchRoads,
-} from "../services/api";
+import { buildGoogleMapsTrafficUrl, fetchHeatmapData, fetchRoads } from "../services/api";
 
 function MapMetricCard({ label, value, hint, accent }) {
   return (
     <div className="glass-card rounded-[1.75rem] p-5">
-      <p className="text-xs uppercase tracking-[0.28em] text-slate-400">
-        {label}
-      </p>
+      <p className="text-xs uppercase tracking-[0.28em] text-slate-400">{label}</p>
       <p className={`mt-3 text-3xl font-semibold ${accent}`}>{value}</p>
       <p className="mt-2 text-sm text-slate-400">{hint}</p>
     </div>
@@ -23,19 +17,47 @@ function MapMetricCard({ label, value, hint, accent }) {
 function MapPage() {
   const [roads, setRoads] = useState([]);
   const [timeSlot, setTimeSlot] = useState(12);
+  const [location, setLocation] = useState({ lat: 12.9716, lng: 77.5946 });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const toast = useToast();
 
   useEffect(() => {
-    let mounted = true;
+    if (!navigator.geolocation) {
+      return undefined;
+    }
+
+    const watchId = navigator.geolocation.watchPosition(
+      (position) => {
+        setLocation({
+          lat: position.coords.latitude,
+          lng: position.coords.longitude,
+        });
+      },
+      () => {
+        toast.push("Using default city center because live location is unavailable.", "info");
+      },
+      { enableHighAccuracy: true, maximumAge: 60000, timeout: 10000 }
+    );
+
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+    };
+  }, [toast]);
+
+  useEffect(() => {
+    let active = true;
 
     const load = async () => {
       try {
         setLoading(true);
-        const response = await fetchHeatmapData(timeSlot);
+        const response = await fetchHeatmapData({
+          lat: location.lat,
+          lng: location.lng,
+          hour: timeSlot,
+        });
 
-        if (!mounted) {
+        if (!active) {
           return;
         }
 
@@ -45,31 +67,31 @@ function MapPage() {
             name: point.road_name,
             lat: point.lat,
             lng: point.lng,
-            risk_score: point.final_intensity,
-            traffic_factor: point.traffic,
+            rainfall: point.rainfall_mm,
+            traffic: point.vehicles_per_hour,
+            damage_percent: point.damage_percent,
+            risk_score: point.intensity,
+            time_adjusted_risk: point.intensity,
+            traffic_density: point.traffic_density,
           }))
         );
         setError("");
       } catch (apiError) {
         try {
           const fallback = await fetchRoads();
-          if (!mounted) {
+          if (!active) {
             return;
           }
           setRoads(fallback?.roads ?? []);
-          setError("Live heatmap is unavailable, showing cached road risk.");
-          toast.push("Live heatmap timed out; showing fallback road risk.", "info");
+          setError("Live heatmap is unavailable, showing fallback monitored risk.");
         } catch {
-          if (!mounted) {
+          if (!active) {
             return;
           }
-          setError(
-            apiError?.response?.data?.detail ?? "Unable to load map intelligence."
-          );
-          toast.push("Unable to refresh heatmap data.", "error");
+          setError(apiError?.response?.data?.detail ?? "Unable to load live heatmap.");
         }
       } finally {
-        if (mounted) {
+        if (active) {
           setLoading(false);
         }
       }
@@ -77,36 +99,34 @@ function MapPage() {
 
     load();
     return () => {
-      mounted = false;
+      active = false;
     };
-  }, [timeSlot, toast]);
+  }, [location.lat, location.lng, timeSlot]);
 
   const metrics = useMemo(() => {
     const total = roads.length;
     const highRisk = roads.filter((road) => (road.risk_score ?? 0) >= 0.68).length;
     const average = total
-      ? Math.round(
-          (roads.reduce((sum, road) => sum + (road.risk_score ?? 0), 0) / total) * 100
-        )
+      ? Math.round((roads.reduce((sum, road) => sum + (road.risk_score ?? 0), 0) / total) * 100)
       : 0;
 
     return [
       {
         label: "Heatmap points",
         value: total,
-        hint: "Road-intensity points returned by the backend",
+        hint: "Nearby road risk points around your live location",
         accent: "text-white",
       },
       {
         label: "High-intensity zones",
         value: highRisk,
-        hint: "Roads currently above the escalation threshold",
+        hint: "Segments currently above the escalation threshold",
         accent: "text-rose-300",
       },
       {
         label: "Average intensity",
         value: `${average}%`,
-        hint: "Combined risk + traffic score at the selected hour",
+        hint: "Live risk score from traffic, weather, and damage pressure",
         accent: "text-amber-300",
       },
     ];
@@ -117,7 +137,7 @@ function MapPage() {
       <SectionHeader
         eyebrow="Map Operations"
         title="Risk heatmap, live roads, and traffic simulation"
-        description="The heatmap now updates from the backend `heatmap-data` API and combines ML risk with live traffic pressure for each monitored corridor."
+        description="The map now uses your live location, updates heat intensity by hour, and renders the nearby road-risk field without breaking the existing dashboard design."
       />
 
       <section className="grid gap-4 xl:grid-cols-[1.05fr_0.95fr]">
@@ -125,15 +145,10 @@ function MapPage() {
           <div className="glass-card rounded-[1.75rem] p-6">
             <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
               <div>
-                <p className="text-xs uppercase tracking-[0.32em] text-cyan-300">
-                  Traffic Simulation
-                </p>
-                <h2 className="mt-2 text-2xl font-semibold text-white">
-                  Forecast network pressure
-                </h2>
+                <p className="text-xs uppercase tracking-[0.32em] text-cyan-300">Traffic Simulation</p>
+                <h2 className="mt-2 text-2xl font-semibold text-white">Forecast network pressure</h2>
                 <p className="mt-3 max-w-2xl text-sm leading-7 text-slate-300">
-                  Adjust the time slider to fetch a fresh heatmap. Intensity is
-                  recalculated as `risk + traffic` and rendered live on the map.
+                  Move the time slider to recalculate nearby road risk from live traffic, rainfall, and historical damage context.
                 </p>
               </div>
 
@@ -173,28 +188,21 @@ function MapPage() {
         </div>
 
         <div className="glass-card rounded-[1.75rem] p-6">
-          <p className="text-xs uppercase tracking-[0.32em] text-emerald-300">
-            Rendering Status
-          </p>
-          <h2 className="mt-2 text-2xl font-semibold text-white">
-            Stable Leaflet container
-          </h2>
+          <p className="text-xs uppercase tracking-[0.32em] text-emerald-300">Rendering Status</p>
+          <h2 className="mt-2 text-2xl font-semibold text-white">Stable Leaflet container</h2>
           <p className="mt-3 text-sm leading-7 text-slate-300">
-            The heatmap is driven by backend traffic and risk calculations, and
-            it updates without changing the layout shell.
+            The heatmap stays mounted, updates on location and time changes, and uses the standard OpenStreetMap tile layer.
           </p>
 
           <div className="mt-5 space-y-3">
             <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 text-sm text-slate-300">
-              Real-time layer: live heatmap using risk + traffic intensity
+              Live location: {location.lat.toFixed(4)}, {location.lng.toFixed(4)}
             </div>
             <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 text-sm text-slate-300">
-              External navigation: Google Maps traffic launcher for live city
-              context
+              Real-time layer: Leaflet heatmap driven by backend risk intensity
             </div>
             <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 text-sm text-slate-300">
-              Fallback-safe rendering: shared `MapView` wrapper with loading and
-              error states
+              Fallback-safe rendering: cached risk points load if live APIs are slow
             </div>
           </div>
         </div>
@@ -204,7 +212,8 @@ function MapPage() {
         roads={roads}
         loading={loading}
         error={error}
-        timeLabel={`Traffic simulation · ${String(timeSlot).padStart(2, "0")}:00`}
+        centerPoint={location}
+        timeLabel={`Traffic simulation - ${String(timeSlot).padStart(2, "0")}:00`}
       />
     </div>
   );

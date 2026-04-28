@@ -12,7 +12,7 @@ import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import "leaflet.heat";
 
-const cityCenter = [22.9734, 78.6569];
+const defaultCenter = [22.9734, 78.6569];
 
 const riskColor = (road) => {
   const risk = road?.time_adjusted_risk ?? road?.risk_score ?? 0;
@@ -20,6 +20,19 @@ const riskColor = (road) => {
   if (risk >= 0.42) return "#f59e0b";
   return "#22c55e";
 };
+
+function ResizeController({ center }) {
+  const map = useMap();
+
+  useEffect(() => {
+    map.invalidateSize();
+    if (center?.length === 2) {
+      map.setView(center, map.getZoom(), { animate: true });
+    }
+  }, [map, center]);
+
+  return null;
+}
 
 function FitBoundsController({ points = [] }) {
   const map = useMap();
@@ -32,7 +45,7 @@ function FitBoundsController({ points = [] }) {
     try {
       map.flyToBounds(points, { padding: [40, 40], duration: 0.75 });
     } catch {
-      // Leaflet can throw when the container is not fully hydrated yet.
+      map.invalidateSize();
     }
   }, [map, points]);
 
@@ -48,25 +61,19 @@ function HeatmapLayer({ points }) {
     }
 
     let heatLayer;
-
     try {
       heatLayer = L.heatLayer(points, {
-        radius: 25,
-        blur: 18,
-        maxZoom: 10,
-      });
-      heatLayer.addTo(map);
+        radius: 26,
+        blur: 20,
+        maxZoom: 15,
+      }).addTo(map);
     } catch {
       return undefined;
     }
 
     return () => {
       if (heatLayer) {
-        try {
-          map.removeLayer(heatLayer);
-        } catch {
-          // Ignore cleanup race conditions.
-        }
+        map.removeLayer(heatLayer);
       }
     };
   }, [map, points]);
@@ -84,23 +91,21 @@ function MapView({
   sourcePoint = null,
   destinationPoint = null,
   selectedStrategy = "balanced",
+  centerPoint = null,
 }) {
   const routeOptions = useMemo(() => {
-    if (!routePlan) {
-      return [];
-    }
-
     const colorByType = {
+      balanced: "#3b82f6",
       comfort: "#22c55e",
-      balanced: "#facc15",
-      emergency: "#38bdf8",
+      emergency: "#ef4444",
     };
 
-    return (routePlan.routes || [])
+    return (routePlan?.routes || [])
       .map((route) => {
-        const type = route?.type ?? route?.strategy;
+        const type = route?.strategy ?? route?.type;
         const positions =
           route?.geometry?.coordinates?.map(([lng, lat]) => [lat, lng]) ??
+          route?.route?.map(([lat, lng]) => [lat, lng]) ??
           route?.path?.map((node) => [node.lat, node.lng]) ??
           [];
 
@@ -109,28 +114,21 @@ function MapView({
         }
 
         return {
-          key: type || `route-${positions.length}`,
-          color: colorByType[type] ?? "#38bdf8",
+          key: type,
+          color: colorByType[type] ?? "#3b82f6",
           label: type?.charAt(0).toUpperCase() + type?.slice(1),
-          route,
-          highlighted: selectedStrategy === type,
           positions,
-          dangerous:
-            route?.dangerous_segments?.map((segment) => [
-              [segment.from_lat, segment.from_lng],
-              [segment.to_lat, segment.to_lng],
-            ]) || [],
+          route,
         };
       })
       .filter(Boolean);
-  }, [routePlan, selectedStrategy]);
+  }, [routePlan]);
 
   const selectedRoute = useMemo(
     () =>
-      routeOptions.find((item) => {
-        const strategy = item.route?.strategy ?? item.route?.type;
-        return strategy === selectedStrategy;
-      }) ?? routeOptions[0],
+      routeOptions.find((option) => option.route.strategy === selectedStrategy) ??
+      routeOptions[0] ??
+      null,
     [routeOptions, selectedStrategy]
   );
 
@@ -140,47 +138,39 @@ function MapView({
     }
 
     const points = [];
-    if (sourcePoint?.lat && sourcePoint?.lng) {
+    if (sourcePoint?.lat != null && sourcePoint?.lng != null) {
       points.push([sourcePoint.lat, sourcePoint.lng]);
     }
-    if (destinationPoint?.lat && destinationPoint?.lng) {
+    if (destinationPoint?.lat != null && destinationPoint?.lng != null) {
       points.push([destinationPoint.lat, destinationPoint.lng]);
     }
-
+    if (centerPoint?.lat != null && centerPoint?.lng != null) {
+      points.push([centerPoint.lat, centerPoint.lng]);
+    }
     return points;
-  }, [selectedRoute, sourcePoint, destinationPoint]);
+  }, [centerPoint, destinationPoint, selectedRoute, sourcePoint]);
 
   const heatPoints = useMemo(
     () =>
       roads
-        .filter((road) => road.lat && road.lng)
+        .filter((road) => road.lat != null && road.lng != null)
         .map((road) => [
           road.lat,
           road.lng,
-          road.time_adjusted_risk ?? road.risk_score ?? 0.4,
+          road.time_adjusted_risk ?? road.risk_score ?? road.intensity ?? 0.35,
         ]),
     [roads]
   );
 
-  const segmentOverlays = useMemo(
-    () =>
-      roadSegments
-        .filter(
-          (segment) =>
-            segment.start_lat != null &&
-            segment.start_lng != null &&
-            segment.end_lat != null &&
-            segment.end_lng != null
-        )
-        .map((segment) => ({
-          ...segment,
-          positions: [
-            [segment.start_lat, segment.start_lng],
-            [segment.end_lat, segment.end_lng],
-          ],
-        })),
-    [roadSegments]
-  );
+  const mapCenter = useMemo(() => {
+    if (centerPoint?.lat != null && centerPoint?.lng != null) {
+      return [centerPoint.lat, centerPoint.lng];
+    }
+    if (sourcePoint?.lat != null && sourcePoint?.lng != null) {
+      return [sourcePoint.lat, sourcePoint.lng];
+    }
+    return defaultCenter;
+  }, [centerPoint, sourcePoint]);
 
   return (
     <section className="glass-card rounded-[1.75rem] p-6">
@@ -189,120 +179,120 @@ function MapView({
           <p className="text-xs uppercase tracking-[0.3em] text-sky-300">
             Geo Monitoring
           </p>
-          <h3 className="section-title mt-2">
-            Heatmap and route intelligence
-          </h3>
+          <h3 className="section-title mt-2">Heatmap and route intelligence</h3>
         </div>
         <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 text-xs text-slate-300">
           {timeLabel || "Live risk heatmap"}
         </div>
       </div>
 
-      <div className="h-[32rem] overflow-hidden rounded-[1.75rem] border border-white/10">
-        {loading ? (
-          <div className="flex h-full items-center justify-center text-slate-300">
-            Loading map data...
-          </div>
-        ) : error ? (
-          <div className="flex h-full items-center justify-center px-6 text-center text-rose-300">
-            {error}
-          </div>
-        ) : (
-          <MapContainer center={cityCenter} zoom={5} className="h-full w-full">
-            <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
-            <FitBoundsController points={boundsPoints} />
-            <HeatmapLayer points={heatPoints} />
+      <div className="relative h-[32rem] overflow-hidden rounded-[1.75rem] border border-white/10">
+        <MapContainer center={mapCenter} zoom={13} className="h-full w-full">
+          <ResizeController center={mapCenter} />
+          <TileLayer
+            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+          />
+          <FitBoundsController points={boundsPoints} />
+          <HeatmapLayer points={heatPoints} />
 
-            {segmentOverlays.map((segment) => (
-              <Polyline
-                key={`segment-${segment.id}`}
-                positions={segment.positions}
+          {roads.map((road) =>
+            road.lat != null && road.lng != null ? (
+              <CircleMarker
+                key={road.id}
+                center={[road.lat, road.lng]}
+                radius={7}
                 pathOptions={{
-                  color: riskColor(segment),
-                  weight: 5,
-                  opacity: 0.45,
+                  color: riskColor(road),
+                  fillColor: riskColor(road),
+                  fillOpacity: 0.38,
                 }}
               >
                 <Popup>
-                  <strong>{segment.road_name ?? "Road segment"}</strong>
+                  <strong>{road.name}</strong>
                   <br />
-                  Risk: {Math.round((segment.risk_score ?? 0) * 100)}%
-                  <br />
-                  Distance: {segment.distance} km
+                  Risk: {Math.round((road.time_adjusted_risk ?? road.risk_score ?? 0) * 100)}%
                 </Popup>
-              </Polyline>
-            ))}
+              </CircleMarker>
+            ) : null
+          )}
 
-            {roads.map((road) =>
-              road.lat && road.lng ? (
-                <CircleMarker
-                  key={road.id}
-                  center={[road.lat, road.lng]}
-                  radius={10}
-                  pathOptions={{
-                    color: riskColor(road),
-                    fillColor: riskColor(road),
-                    fillOpacity: 0.45,
-                  }}
-                >
-                  <Popup>
-                    <strong>{road.name}</strong>
-                    <br />
-                    Risk: {Math.round((road.time_adjusted_risk ?? road.risk_score ?? 0) * 100)}%
-                  </Popup>
-                </CircleMarker>
-              ) : null
-            )}
+          {routeOptions.map((option) => (
+            <Polyline
+              key={option.key}
+              positions={option.positions}
+              pathOptions={{
+                color: option.color,
+                weight: option.route.strategy === selectedStrategy ? 7 : 4,
+                opacity: option.route.strategy === selectedStrategy ? 0.95 : 0.72,
+              }}
+            >
+              <Tooltip sticky>{option.label} route</Tooltip>
+            </Polyline>
+          ))}
 
-            {routeOptions.map((option) => (
+          {roadSegments.map((segment, index) =>
+            segment.start_lat != null &&
+            segment.start_lng != null &&
+            segment.end_lat != null &&
+            segment.end_lng != null ? (
               <Polyline
-                key={option.key}
-                positions={option.positions}
+                key={`${segment.id ?? "segment"}-${index}`}
+                positions={[
+                  [segment.start_lat, segment.start_lng],
+                  [segment.end_lat, segment.end_lng],
+                ]}
                 pathOptions={{
-                  color: option.color,
-                  weight: option.highlighted ? 7 : 4,
-                  opacity: option.highlighted ? 0.95 : 0.7,
+                  color: riskColor(segment),
+                  weight: 4,
+                  opacity: 0.45,
                 }}
-              >
-                <Tooltip sticky>{option.label} route</Tooltip>
-              </Polyline>
-            ))}
+              />
+            ) : null
+          )}
 
-            {routeOptions.flatMap((option) =>
-              option.dangerous.map((segment, index) => (
-                <Polyline
-                  key={`${option.key}-${index}`}
-                  positions={segment}
-                  pathOptions={{
-                    color: "#ef4444",
-                    weight: 6,
-                    dashArray: "8 8",
-                  }}
-                />
-              ))
-            )}
+          {centerPoint?.lat != null && centerPoint?.lng != null ? (
+            <CircleMarker
+              center={[centerPoint.lat, centerPoint.lng]}
+              radius={9}
+              pathOptions={{ color: "#f8fafc", fillColor: "#f8fafc", fillOpacity: 0.9 }}
+            >
+              <Tooltip>Your location</Tooltip>
+            </CircleMarker>
+          ) : null}
 
-            {sourcePoint?.lat && sourcePoint?.lng ? (
-              <CircleMarker
-                center={[sourcePoint.lat, sourcePoint.lng]}
-                radius={10}
-                pathOptions={{ color: "#22d3ee", fillColor: "#22d3ee" }}
-              >
-                <Tooltip>Source</Tooltip>
-              </CircleMarker>
-            ) : null}
+          {sourcePoint?.lat != null && sourcePoint?.lng != null ? (
+            <CircleMarker
+              center={[sourcePoint.lat, sourcePoint.lng]}
+              radius={8}
+              pathOptions={{ color: "#22d3ee", fillColor: "#22d3ee", fillOpacity: 0.9 }}
+            >
+              <Tooltip>Source</Tooltip>
+            </CircleMarker>
+          ) : null}
 
-            {destinationPoint?.lat && destinationPoint?.lng ? (
-              <CircleMarker
-                center={[destinationPoint.lat, destinationPoint.lng]}
-                radius={10}
-                pathOptions={{ color: "#a855f7", fillColor: "#a855f7" }}
-              >
-                <Tooltip>Destination</Tooltip>
-              </CircleMarker>
-            ) : null}
-          </MapContainer>
-        )}
+          {destinationPoint?.lat != null && destinationPoint?.lng != null ? (
+            <CircleMarker
+              center={[destinationPoint.lat, destinationPoint.lng]}
+              radius={8}
+              pathOptions={{ color: "#a855f7", fillColor: "#a855f7", fillOpacity: 0.9 }}
+            >
+              <Tooltip>Destination</Tooltip>
+            </CircleMarker>
+          ) : null}
+        </MapContainer>
+
+        {loading ? (
+          <div className="absolute inset-0 flex items-center justify-center bg-slate-950/30 text-slate-100 backdrop-blur-[1px]">
+            Loading map data...
+          </div>
+        ) : null}
+
+        {error ? (
+          <div className="absolute bottom-4 left-4 right-4 rounded-2xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-100">
+            {error}
+          </div>
+        ) : null}
       </div>
     </section>
   );

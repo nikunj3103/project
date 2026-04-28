@@ -1,1 +1,0 @@
-import{j as t}from"./index-HUpH-zqY.js";function x({label:e,value:s,hint:a,accent:r}){return t.jsxs("article",{className:"metric-card",children:[t.jsx("p",{className:"text-sm text-slate-400",children:e}),t.jsx("p",{className:`mt-3 text-4xl font-bold ${r}`,children:s}),t.jsx("p",{className:"mt-2 text-xs uppercase tracking-[0.22em] text-slate-500",children:a})]})}export{x as S};

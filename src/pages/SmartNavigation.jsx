@@ -3,15 +3,29 @@ import MapView from "../components/MapView";
 import SearchInput from "../components/SearchInput";
 import SectionHeader from "../components/SectionHeader";
 import { useToast } from "../components/ToastProvider";
-import {
-  buildGoogleMapsDirectionsUrl,
-  fetchSmartRoute,
-} from "../services/api";
+import { buildGoogleMapsDirectionsUrl, getRoute } from "../services/api";
 
 function RouteCard({ route, active, onSelect }) {
   if (!route) {
     return null;
   }
+
+  const accentStyles = {
+    balanced: {
+      border: "border-blue-500",
+      shadow: "shadow-lg shadow-blue-500/20",
+    },
+    comfort: {
+      border: "border-green-500",
+      shadow: "shadow-lg shadow-green-500/20",
+    },
+    emergency: {
+      border: "border-red-500",
+      shadow: "shadow-lg shadow-red-500/20",
+    },
+  };
+
+  const accent = accentStyles[route.strategy] ?? accentStyles.balanced;
 
   return (
     <button
@@ -19,40 +33,49 @@ function RouteCard({ route, active, onSelect }) {
       onClick={() => onSelect(route.strategy)}
       className={`w-full rounded-[1.5rem] border p-5 text-left transition ${
         active
-          ? "border-emerald-400/40 bg-emerald-400/10 shadow-[0_18px_44px_rgba(16,185,129,0.12)]"
-          : "border-white/10 bg-white/[0.03] hover:border-white/20 hover:bg-white/[0.05]"
+          ? `${accent.border} ${accent.shadow} bg-slate-900/60 scale-[1.02]`
+          : "border-slate-700/40 bg-slate-900/60 hover:scale-[1.02]"
       }`}
     >
       <div className="flex items-center justify-between gap-3">
         <div>
-          <p className="text-xs uppercase tracking-[0.28em] text-slate-400">
-            {route.strategy}
-          </p>
-          <h3 className="mt-2 text-xl font-semibold text-white">
-            {route.reason}
+          <p className="text-xs uppercase tracking-[0.28em] text-slate-400">{route.strategy}</p>
+          <h3 className="mt-1 text-lg font-semibold text-white">
+            {route.strategy === "balanced"
+              ? "Balanced smart route"
+              : route.strategy === "comfort"
+                ? "Comfort smart route"
+                : "Emergency smart route"}
           </h3>
+          <p className="mt-1 text-sm text-slate-400">
+            {route.strategy === "balanced"
+              ? "Optimized mix of travel time, traffic, and safety."
+              : route.strategy === "comfort"
+                ? "Prioritizes smoother and lower-risk travel."
+                : "Favors faster movement for urgent trips."}
+          </p>
         </div>
-        <div className="rounded-full border border-white/10 px-3 py-1 text-sm text-slate-200">
-          {Math.round((route.risk_score ?? 0) * 100)}% risk
+        <div className="rounded-full bg-slate-800 px-3 py-1 text-xs text-slate-200">
+          {Math.round(route.risk)}% risk
         </div>
       </div>
 
-      <div className="mt-4 grid gap-3 sm:grid-cols-3">
-        <div className="rounded-2xl border border-white/10 bg-slate-950/55 p-3">
+      <div className="mt-4 grid grid-cols-2 gap-3">
+        <div className="rounded-lg bg-slate-800/40 p-3 text-center">
           <p className="text-xs text-slate-400">Distance</p>
-          <p className="mt-2 text-xl text-white">{route.distance_km} km</p>
+          <p className="text-base font-semibold text-white">{route.distance.toFixed(1)} km</p>
         </div>
-        <div className="rounded-2xl border border-white/10 bg-slate-950/55 p-3">
-          <p className="text-xs text-slate-400">Travel time</p>
-          <p className="mt-2 text-xl text-white">
-            {route.estimated_time ?? route.estimated_delay_minutes} min
-          </p>
+        <div className="rounded-lg bg-slate-800/40 p-3 text-center">
+          <p className="text-xs text-slate-400">ETA</p>
+          <p className="text-base font-semibold text-white">{Math.round(route.eta)} min</p>
         </div>
-        <div className="rounded-2xl border border-white/10 bg-slate-950/55 p-3">
+        <div className="rounded-lg bg-slate-800/40 p-3 text-center">
           <p className="text-xs text-slate-400">Traffic</p>
-          <p className="mt-2 text-xl text-white">
-            {Math.round((route.avg_traffic ?? route.traffic_score ?? 0) * 100)}%
-          </p>
+          <p className="text-base font-semibold text-white">{`${route.traffic}%`}</p>
+        </div>
+        <div className="rounded-lg bg-slate-800/40 p-3 text-center">
+          <p className="text-xs text-slate-400">Risk</p>
+          <p className="text-base font-semibold text-white">{`${route.risk}%`}</p>
         </div>
       </div>
     </button>
@@ -63,84 +86,90 @@ function SmartNavigation() {
   const [form, setForm] = useState({
     start: "",
     end: "",
-    start_lat: null,
-    start_lng: null,
-    end_lat: null,
-    end_lng: null,
-    travel_time: 12,
     mode: "balanced",
   });
-  const [routePlan, setRoutePlan] = useState(null);
-  const [selectedStrategy, setSelectedStrategy] = useState("balanced");
+  const [balancedRoute, setBalancedRoute] = useState(null);
+  const [comfortRoute, setComfortRoute] = useState(null);
+  const [emergencyRoute, setEmergencyRoute] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const toast = useToast();
 
   const handleSearch = async () => {
-    if (
-      !form.start.trim() ||
-      !form.end.trim() ||
-      form.start_lat == null ||
-      form.start_lng == null ||
-      form.end_lat == null ||
-      form.end_lng == null
-    ) {
-      setError("Select start and destination from suggestions to calculate a smart route.");
+    if (!form.start.trim() || !form.end.trim()) {
+      setError("Enter both start and destination to calculate a smart route.");
       return;
     }
 
     try {
       setLoading(true);
       setError("");
-      const payload = await fetchSmartRoute(form);
-      setRoutePlan(payload);
-      setSelectedStrategy(
-        payload?.recommended_route?.strategy ?? payload?.routes?.[0]?.strategy ?? "balanced"
-      );
+
+      const balanced = await getRoute(form.start, form.end, "balanced");
+      const comfort = await getRoute(form.start, form.end, "comfort");
+      const emergency = await getRoute(form.start, form.end, "emergency");
+
+      setBalancedRoute(balanced);
+      setComfortRoute(comfort);
+      setEmergencyRoute(emergency);
       toast.push("Smart route updated successfully.", "success");
     } catch (apiError) {
-      setError(
-        apiError?.response?.data?.detail ??
-          "Smart route service is unavailable for the selected trip."
-      );
-      setRoutePlan(null);
+      setError(apiError?.message ?? "Smart route service is unavailable.");
+      setBalancedRoute(null);
+      setComfortRoute(null);
+      setEmergencyRoute(null);
       toast.push("Unable to calculate route.", "error");
     } finally {
       setLoading(false);
     }
   };
 
-  const routes = routePlan?.routes ?? [];
-  const selectedRoute = useMemo(
-    () =>
-      routes.find((route) => route.strategy === selectedStrategy) ??
-      routes[0] ??
-      null,
-    [routes, selectedStrategy]
-  );
+  const routePlan = useMemo(() => {
+    const routes = [balancedRoute, comfortRoute, emergencyRoute].filter(Boolean);
+    const selected = routes.find((route) => route.strategy === form.mode) ?? routes[0] ?? null;
 
-  const googleMapsUrl = buildGoogleMapsDirectionsUrl(
-    routePlan?.source?.name ?? form.start,
-    routePlan?.destination?.name ?? form.end
-  );
+    if (!selected) {
+      return null;
+    }
+
+    return {
+      source: {
+        name: form.start,
+        lat: selected?.geometry?.[0]?.[0] ?? null,
+        lng: selected?.geometry?.[0]?.[1] ?? null,
+      },
+      destination: {
+        name: form.end,
+        lat: selected?.geometry?.[selected.geometry.length - 1]?.[0] ?? null,
+        lng: selected?.geometry?.[selected.geometry.length - 1]?.[1] ?? null,
+      },
+      routes,
+      recommended_route: {
+        strategy: form.mode,
+      },
+      algorithm: "OpenRouteService + Smart Weighting",
+    };
+  }, [balancedRoute, comfortRoute, emergencyRoute, form.end, form.mode, form.start]);
+
+  const routes = routePlan?.routes ?? [];
+  const selectedRoute =
+    routes.find((route) => route.strategy === form.mode) ?? routes[0] ?? null;
+
+  const googleMapsUrl = buildGoogleMapsDirectionsUrl(form.start, form.end);
 
   return (
     <div className="space-y-6">
       <SectionHeader
         eyebrow="Smart Navigation"
         title="Safer route planning with ML risk weighting"
-        description="`/smart-route` now uses Dijkstra routing with live traffic plus ML risk scoring so route selection changes by mode and time."
+        description="Balanced, Comfort, and Emergency navigation now load live route data with map overlays and separate route scores."
       />
 
       <section className="grid gap-6 xl:grid-cols-[0.8fr_1.2fr]">
         <div className="space-y-6">
           <div className="glass-card rounded-[1.75rem] p-6">
-            <p className="text-xs uppercase tracking-[0.32em] text-cyan-300">
-              Trip Builder
-            </p>
-            <h2 className="mt-2 text-2xl font-semibold text-white">
-              Real-time navigation setup
-            </h2>
+            <p className="text-xs uppercase tracking-[0.32em] text-cyan-300">Trip Builder</p>
+            <h2 className="mt-2 text-2xl font-semibold text-white">Real-time navigation setup</h2>
 
             <div className="mt-6 space-y-4">
               <SearchInput
@@ -149,16 +178,12 @@ function SmartNavigation() {
                   setForm((current) => ({
                     ...current,
                     start: value,
-                    start_lat: null,
-                    start_lng: null,
                   }))
                 }
                 onSelect={(item) =>
                   setForm((current) => ({
                     ...current,
                     start: item.label,
-                    start_lat: item.lat,
-                    start_lng: item.lng,
                   }))
                 }
                 placeholder="Start location"
@@ -170,16 +195,12 @@ function SmartNavigation() {
                   setForm((current) => ({
                     ...current,
                     end: value,
-                    end_lat: null,
-                    end_lng: null,
                   }))
                 }
                 onSelect={(item) =>
                   setForm((current) => ({
                     ...current,
                     end: item.label,
-                    end_lat: item.lat,
-                    end_lng: item.lng,
                   }))
                 }
                 placeholder="Destination"
@@ -188,46 +209,19 @@ function SmartNavigation() {
               <select
                 className="field-input"
                 value={form.mode}
-                onChange={(event) =>
-                  setForm((current) => ({
-                    ...current,
-                    mode: event.target.value,
-                  }))
-                }
+                onChange={(event) => setForm((current) => ({ ...current, mode: event.target.value }))}
               >
                 <option value="balanced">Balanced</option>
                 <option value="comfort">Comfort</option>
                 <option value="emergency">Emergency</option>
               </select>
 
-              <div className="rounded-[1.5rem] border border-white/10 bg-slate-950/55 p-5">
-                <div className="flex items-center justify-between text-sm text-slate-300">
-                  <span>Traffic simulation hour</span>
-                  <span className="rounded-full border border-white/10 px-3 py-1">
-                    {String(form.travel_time).padStart(2, "0")}:00
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="23"
-                  value={form.travel_time}
-                  onChange={(event) =>
-                    setForm((current) => ({
-                      ...current,
-                      travel_time: Number(event.target.value),
-                    }))
-                  }
-                  className="mt-4 w-full accent-emerald-400"
-                />
-              </div>
-
               <div className="flex flex-wrap gap-3">
                 <button
                   type="button"
                   onClick={handleSearch}
                   disabled={loading}
-                  className="action-button bg-emerald-400 text-slate-950 hover:bg-emerald-300"
+                  className="action-button bg-emerald-400 text-slate-950 hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {loading ? "Calculating route..." : "Find smart route"}
                 </button>
@@ -251,71 +245,51 @@ function SmartNavigation() {
 
           <div className="grid gap-4 md:grid-cols-3 xl:grid-cols-1">
             <div className="glass-card rounded-[1.75rem] p-5">
-              <p className="text-xs uppercase tracking-[0.3em] text-slate-400">
-                Recommended
-              </p>
-              <p className="mt-3 text-2xl font-semibold text-white">
-                {(routePlan?.recommended_route?.strategy ?? "Pending").toUpperCase()}
-              </p>
+              <p className="text-xs uppercase tracking-[0.3em] text-slate-400">Recommended</p>
+              <p className="mt-3 text-2xl font-semibold text-white">{form.mode.toUpperCase()}</p>
               <p className="mt-2 text-sm text-slate-400">
-                Dijkstra weighs distance, ML risk, and live traffic for the selected mode.
+                The active route card and map line follow your selected travel mode.
               </p>
             </div>
 
             <div className="glass-card rounded-[1.75rem] p-5">
-              <p className="text-xs uppercase tracking-[0.3em] text-slate-400">
-                Routing engine
-              </p>
+              <p className="text-xs uppercase tracking-[0.3em] text-slate-400">Routing engine</p>
               <p className="mt-3 text-2xl font-semibold text-white">
-                {routePlan?.algorithm ?? "Dijkstra"}
+                {routePlan?.algorithm ?? "OpenRouteService"}
               </p>
               <p className="mt-2 text-sm text-slate-400">
-                Cost engine for production smart routing.
+                Live geocoding, route calculation, and mode-specific route weighting.
               </p>
             </div>
 
             <div className="glass-card rounded-[1.75rem] p-5">
-              <p className="text-xs uppercase tracking-[0.3em] text-slate-400">
-                Traffic pressure
-              </p>
-              <p className="mt-3 text-2xl font-semibold text-white">
-                {Math.round((selectedRoute?.avg_traffic ?? selectedRoute?.traffic_score ?? 0) * 100)}%
-              </p>
+              <p className="text-xs uppercase tracking-[0.3em] text-slate-400">Traffic pressure</p>
+              <p className="mt-3 text-2xl font-semibold text-white">{selectedRoute?.traffic ?? 0}%</p>
               <p className="mt-2 text-sm text-slate-400">
-                Live congestion weighting at the selected departure hour.
+                Traffic is recalculated for each route mode separately.
               </p>
             </div>
           </div>
 
           {selectedRoute ? (
             <div className="glass-card rounded-[1.75rem] p-5">
-              <p className="text-xs uppercase tracking-[0.3em] text-slate-400">
-                Route stats
-              </p>
+              <p className="text-xs uppercase tracking-[0.3em] text-slate-400">Route stats</p>
               <div className="mt-4 grid gap-3 sm:grid-cols-4">
                 <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
                   <p className="text-xs text-slate-400">Distance</p>
-                  <p className="mt-2 text-2xl font-semibold text-white">
-                    {selectedRoute.distance_km} km
-                  </p>
+                  <p className="mt-2 text-2xl font-semibold text-white">{selectedRoute.distance} km</p>
                 </div>
                 <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
                   <p className="text-xs text-slate-400">ETA</p>
-                  <p className="mt-2 text-2xl font-semibold text-white">
-                    {selectedRoute.estimated_time ?? selectedRoute.estimated_delay_minutes} min
-                  </p>
+                  <p className="mt-2 text-2xl font-semibold text-white">{selectedRoute.eta} min</p>
                 </div>
                 <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-                  <p className="text-xs text-slate-400">Avg risk</p>
-                  <p className="mt-2 text-2xl font-semibold text-white">
-                    {Math.round((selectedRoute.avg_risk ?? selectedRoute.risk_score ?? 0) * 100)}%
-                  </p>
+                  <p className="text-xs text-slate-400">Traffic</p>
+                  <p className="mt-2 text-2xl font-semibold text-white">{selectedRoute.traffic}%</p>
                 </div>
                 <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-                  <p className="text-xs text-slate-400">Avg traffic</p>
-                  <p className="mt-2 text-2xl font-semibold text-white">
-                    {Math.round((selectedRoute.avg_traffic ?? selectedRoute.traffic_score ?? 0) * 100)}%
-                  </p>
+                  <p className="text-xs text-slate-400">Risk</p>
+                  <p className="mt-2 text-2xl font-semibold text-white">{selectedRoute.risk}%</p>
                 </div>
               </div>
             </div>
@@ -324,13 +298,8 @@ function SmartNavigation() {
 
         <MapView
           routePlan={routePlan}
-          roadSegments={
-            selectedRoute?.road_segments ??
-            routePlan?.selected_road_segments ??
-            routePlan?.road_segments ??
-            []
-          }
-          selectedStrategy={selectedStrategy}
+          roadSegments={[]}
+          selectedStrategy={form.mode}
           sourcePoint={routePlan?.source}
           destinationPoint={routePlan?.destination}
           loading={loading}
@@ -339,15 +308,41 @@ function SmartNavigation() {
       </section>
 
       {routes.length > 0 ? (
-        <section className="grid gap-4 xl:grid-cols-3">
-          {routes.map((route) => (
-            <RouteCard
-              key={route.strategy}
-              route={route}
-              active={route.strategy === selectedStrategy}
-              onSelect={setSelectedStrategy}
-            />
-          ))}
+        <section className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-4">
+          <div className="rounded-2xl border border-slate-700/40 bg-slate-900/60 p-5">
+            <p className="text-xs uppercase tracking-[0.3em] text-slate-400">Route Stats</p>
+            <div className="mt-4 grid grid-cols-2 gap-4">
+              <div className="rounded-xl bg-slate-800/40 p-4 text-center">
+                <p className="text-xs text-slate-400">Distance</p>
+                <p className="text-xl font-semibold text-white">{selectedRoute.distance.toFixed(1)} km</p>
+              </div>
+              <div className="rounded-xl bg-slate-800/40 p-4 text-center">
+                <p className="text-xs text-slate-400">ETA</p>
+                <p className="text-xl font-semibold text-white">{Math.round(selectedRoute.eta)} min</p>
+              </div>
+              <div className="rounded-xl bg-slate-800/40 p-4 text-center">
+                <p className="text-xs text-slate-400">Active Mode</p>
+                <p className="text-xl font-semibold text-white capitalize">{form.mode}</p>
+              </div>
+              <div className="rounded-xl bg-slate-800/40 p-4 text-center">
+                <p className="text-xs text-slate-400">Provider</p>
+                <p className="text-xl font-semibold text-white capitalize">{selectedRoute.provider}</p>
+              </div>
+            </div>
+          </div>
+
+          <div className="lg:col-span-3">
+            <div className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-3">
+              {routes.map((route) => (
+                <RouteCard
+                  key={route.strategy}
+                  route={route}
+                  active={route.strategy === form.mode}
+                  onSelect={(strategy) => setForm((current) => ({ ...current, mode: strategy }))}
+                />
+              ))}
+            </div>
+          </div>
         </section>
       ) : null}
     </div>

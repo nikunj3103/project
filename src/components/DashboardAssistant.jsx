@@ -10,6 +10,7 @@ function DashboardAssistant() {
   );
   const [reply, setReply] = useState("");
   const [context, setContext] = useState(null);
+  const [source, setSource] = useState("fallback");
   const [loading, setLoading] = useState(false);
   const toast = useToast();
 
@@ -19,6 +20,7 @@ function DashboardAssistant() {
       const response = await chatAssistant({ message, location, hour });
       setReply(response.reply);
       setContext(response.context);
+      setSource(response.source ?? "fallback");
       toast.push("Assistant updated with live city context.", "success");
     } catch (error) {
       toast.push(
@@ -44,7 +46,7 @@ function DashboardAssistant() {
           </p>
         </div>
         <div className="rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3 text-sm text-slate-200">
-          OpenAI + live data
+          {source === "openai" ? "OpenAI + live data" : "Fallback intelligence + live context"}
         </div>
       </div>
 
@@ -80,7 +82,7 @@ function DashboardAssistant() {
             type="button"
             onClick={handleAsk}
             disabled={loading}
-            className="action-button bg-sky-400 text-slate-950 hover:bg-sky-300"
+            className="action-button bg-sky-400 text-slate-950 hover:bg-sky-300 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {loading ? "Thinking..." : "Ask assistant"}
           </button>
@@ -96,20 +98,22 @@ function DashboardAssistant() {
               <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3">
                 <p className="text-xs text-slate-400">Traffic</p>
                 <p className="mt-2 text-xl text-white">
-                  {Math.round((context.traffic_factor ?? 0) * 100)}%
+                  {Math.round((context.traffic_density ?? 0) * 100)}%
                 </p>
               </div>
               <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3">
                 <p className="text-xs text-slate-400">Vehicle density</p>
                 <p className="mt-2 text-xl text-white">
-                  {context.vehicle_density_index}
+                  {Math.round(context.vehicles_per_hour ?? 0)} veh/hr
                 </p>
               </div>
             </div>
           ) : null}
 
           <p className="text-sm leading-7 text-slate-300">
-            {reply ||
+            {loading
+              ? "Analyzing rainfall, traffic, route risk, and citizen-signal context..."
+              : reply ||
               "Ask the assistant to get a live operations summary for your selected location."}
           </p>
         </div>

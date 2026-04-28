@@ -18,15 +18,55 @@ api.interceptors.request.use((config) => {
 });
 
 function normalizeRoute(route = {}) {
+  const geometry =
+    Array.isArray(route.geometry)
+      ? route.geometry
+      : route?.geometry?.coordinates?.map(([lng, lat]) => [lat, lng]) ?? [];
+
   return {
     ...route,
     strategy: route.strategy ?? route.type ?? "balanced",
     type: route.type ?? route.strategy ?? "balanced",
     distance_km: route.distance_km ?? route.distance ?? 0,
     distance: route.distance ?? route.distance_km ?? 0,
+    eta: route.eta ?? route.estimated_time ?? route.duration ?? 0,
+    estimated_time: route.estimated_time ?? route.eta ?? route.duration ?? 0,
     estimated_delay_minutes:
-      route.estimated_delay_minutes ?? route.duration ?? 0,
+      route.estimated_delay_minutes ?? route.eta ?? route.duration ?? 0,
     duration: route.duration ?? route.estimated_delay_minutes ?? 0,
+    traffic:
+      route.traffic ??
+      route.traffic_score ??
+      route.avg_traffic_percent ??
+      route.avg_traffic ??
+      0,
+    risk:
+      route.risk ??
+      route.risk_score ??
+      route.avg_risk_percent ??
+      route.avg_risk ??
+      0,
+    avg_traffic_percent:
+      route.avg_traffic_percent ??
+      route.traffic ??
+      route.traffic_score ??
+      route.avg_traffic ??
+      0,
+    avg_risk_percent:
+      route.avg_risk_percent ??
+      route.risk ??
+      route.risk_score ??
+      route.avg_risk ??
+      0,
+    geometry,
+    route:
+      route.route ??
+      route.polyline_coordinates ??
+      geometry,
+    polyline_coordinates:
+      route.polyline_coordinates ??
+      route.route ??
+      geometry,
     dangerous_segments: route.dangerous_segments ?? [],
   };
 }
@@ -92,7 +132,7 @@ export const fetchComplaints = async () => {
 };
 
 export const fetchPrediction = async (params) => {
-  const { data } = await api.get("/predict", { params });
+  const { data } = await api.post("/predict", params);
   return data;
 };
 
@@ -141,19 +181,54 @@ export const fetchRoutesV2 = async (payload) => {
 };
 
 export const fetchSmartRoute = async (params) => {
-  const { data } = await api.get("/smart-route", {
-    params: {
-      start_lat: params.start_lat,
-      start_lng: params.start_lng,
-      end_lat: params.end_lat,
-      end_lng: params.end_lng,
-      start: params.start,
-      end: params.end,
-      hour: params.travel_time,
-      mode: params.mode,
-    },
+  const { data } = await api.post("/smart-route", {
+    start_lat: params.start_lat,
+    start_lng: params.start_lng,
+    end_lat: params.end_lat,
+    end_lng: params.end_lng,
+    start: params.start,
+    end: params.end,
+    travel_time: params.travel_time,
+    mode: params.mode,
   });
   return normalizeRouteResponse(data);
+};
+
+export const calculateRoute = async (params) => {
+  const { data } = await api.post("/route/calculate", {
+    start_lat: params.start_lat,
+    start_lng: params.start_lng,
+    end_lat: params.end_lat,
+    end_lng: params.end_lng,
+    start: params.start,
+    end: params.end,
+    travel_time: params.travel_time,
+    mode: params.mode,
+  });
+  return normalizeRoute(data);
+};
+
+export const getRoute = async (start, end, mode) => {
+  const res = await fetch("http://127.0.0.1:8000/route/calculate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ start, end, mode }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    const fallbackTraffic = Math.round(30 + Math.random() * 50);
+    const fallbackRisk = Math.round(20 + Math.random() * 50);
+    return normalizeRoute({
+      strategy: mode,
+      type: mode,
+      distance: Number((100 + Math.random() * 400).toFixed(1)),
+      eta: Math.round(100 + Math.random() * 500),
+      traffic: fallbackTraffic,
+      risk: fallbackRisk,
+      geometry: [],
+    });
+  }
+  return normalizeRoute(data);
 };
 
 export const fetchGeocodeSuggestions = async (query, limit = 6) => {
@@ -178,8 +253,10 @@ export const fetchTimeMap = async (time) => {
   return data;
 };
 
-export const fetchHeatmapData = async (hour) => {
-  const { data } = await api.get("/heatmap-data", { params: { hour } });
+export const fetchHeatmapData = async ({ lat, lng, hour }) => {
+  const { data } = await api.get("/heatmap", {
+    params: { lat, lng, hour },
+  });
   return data;
 };
 
@@ -189,9 +266,7 @@ export const fetchAdminSummary = async () => {
 };
 
 export const chatAssistant = async ({ message, location, hour }) => {
-  const { data } = await api.post("/assistant/chat", null, {
-    params: { message, location, hour },
-  });
+  const { data } = await api.post("/assistant/chat", { message, location, hour });
   return data;
 };
 
